@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from "react";
-import { View, Text, Pressable, ScrollView, ActivityIndicator } from "react-native";
+import { useEffect, useState } from "react";
+import {
+  View,
+  Text,
+  Pressable,
+  ScrollView,
+  ActivityIndicator,
+} from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { gerarPlanoMock, substituirExercicioMock } from "@/lib/mock-plano";
+import { gerarPlanoComIA, substituirExercicioComIA } from "@/lib/ia-treino";
+import { gerarPlanoMock } from "@/lib/mock-plano";
 import { primeiro } from "@/lib/params";
 import { OBJETIVOS, type Objetivo, type Plano } from "@/lib/types";
 import { avisar } from "@/lib/avisar";
@@ -17,11 +24,9 @@ export default function PlanoTreino() {
     objetivo?: string;
   }>();
 
-  // Valores recebidos por parâmetro, com fallback caso a rota seja aberta sem eles.
   const minutos = Number(primeiro(params.tempo)) || 30;
-  const equipamentos = (primeiro(params.equipamentos) ?? "Peso corporal")
-    .split(",")
-    .filter(Boolean);
+  const equipamentosParam = primeiro(params.equipamentos) ?? "Peso corporal";
+  const equipamentos = equipamentosParam.split(",").filter(Boolean);
   const objetivoParam = primeiro(params.objetivo);
   const objetivo: Objetivo =
     OBJETIVOS.find((o) => o === objetivoParam) ?? "Hipertrofia";
@@ -29,40 +34,62 @@ export default function PlanoTreino() {
   const [plano, setPlano] = useState<Plano>(() =>
     gerarPlanoMock({ minutos, equipamentos, objetivo }),
   );
+  const [carregandoPlano, setCarregandoPlano] = useState(true);
+  const [fonteIA, setFonteIA] = useState<"ia" | "fallback">("fallback");
+  const [avisoFallback, setAvisoFallback] = useState<string | null>(null);
   const [substituindo, setSubstituindo] = useState<string | null>(null);
-  const temporizador = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(
-    () => () => {
-      if (temporizador.current) clearTimeout(temporizador.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    let ativo = true;
+    setCarregandoPlano(true);
+    setAvisoFallback(null);
 
-  const substituir = (id: string) => {
+    gerarPlanoComIA({ minutos, equipamentos, objetivo })
+      .then((resultado) => {
+        if (!ativo) return;
+        setPlano(resultado.plano);
+        setFonteIA(resultado.fonte);
+        setAvisoFallback(resultado.motivoFallback ?? null);
+      })
+      .finally(() => {
+        if (ativo) setCarregandoPlano(false);
+      });
+
+    return () => {
+      ativo = false;
+    };
+  }, [minutos, objetivo, equipamentosParam]);
+
+  const substituir = async (id: string) => {
     const atual = plano.exercicios.find((e) => e.id === id);
     if (!atual || substituindo) return;
-    const nova = substituirExercicioMock(
-      atual,
-      equipamentos,
-      plano.exercicios.map((e) => e.nome),
-    );
-    if (!nova) {
-      avisar(
-        "Sem alternativas",
-        "Não há outro exercício disponível para os equipamentos escolhidos.",
-      );
-      return;
-    }
+
     setSubstituindo(id);
-    // Simula o pedido de substituição pontual à LLM (RF03).
-    temporizador.current = setTimeout(() => {
+    try {
+      const resultado = await substituirExercicioComIA({
+        exercicioAtual: atual,
+        equipamentos,
+        exerciciosExistentes: plano.exercicios.map((e) => e.nome),
+        objetivo,
+      });
+
+      if (!resultado.exercicio) {
+        avisar(
+          "Sem alternativas",
+          "Não há outro exercício disponível para os equipamentos escolhidos.",
+        );
+        return;
+      }
+
+      const novaExercicio = resultado.exercicio;
       setPlano((p) => ({
         ...p,
-        exercicios: p.exercicios.map((e) => (e.id === id ? nova : e)),
+        exercicios: p.exercicios.map((e) => (e.id === id ? novaExercicio : e)),
       }));
+      setFonteIA(resultado.fonte);
+    } finally {
       setSubstituindo(null);
-    }, 900);
+    }
   };
 
   const iniciar = () =>
@@ -74,6 +101,20 @@ export default function PlanoTreino() {
       },
     });
 
+  if (carregandoPlano) {
+    return (
+      <View className="flex-1 bg-gray-900 justify-center items-center px-6">
+        <ActivityIndicator size="large" color="#a3e635" />
+        <Text className="text-white font-bold text-lg mt-4 text-center">
+          Montando seu plano de treino...
+        </Text>
+        <Text className="text-gray-400 text-sm mt-2 text-center">
+          Consultando IA com fallback automático para o modo local.
+        </Text>
+      </View>
+    );
+  }
+
   return (
     <View className="flex-1 bg-gray-900">
       <ScrollView
@@ -83,12 +124,22 @@ export default function PlanoTreino() {
         <View className="self-start flex-row items-center px-4 py-2 rounded-full border border-lime-400/50 bg-lime-400/10 mb-5">
           <Ionicons name="sparkles" size={16} color="#a3e635" />
           <Text className="text-lime-300 font-semibold text-sm ml-2">
-            Gerado por IA (simulado)
+            {fonteIA === "ia"
+              ? "Gerado por IA (Gemini)"
+              : "Gerado por IA (fallback local)"}
           </Text>
         </View>
 
+        {avisoFallback ? (
+          <View className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-3 mb-4">
+            <Text className="text-amber-200 text-xs">{avisoFallback}</Text>
+          </View>
+        ) : null}
+
         <Text className="text-2xl font-bold text-white">{plano.titulo}</Text>
-        <Text className="text-gray-400 text-sm mt-2 mb-6">{plano.descricao}</Text>
+        <Text className="text-gray-400 text-sm mt-2 mb-6">
+          {plano.descricao}
+        </Text>
 
         <View className="gap-3">
           {plano.exercicios.map((ex) => (
@@ -109,7 +160,9 @@ export default function PlanoTreino() {
                 <Text className="text-gray-400 text-xs uppercase tracking-wide mr-2">
                   Reps
                 </Text>
-                <Text className="text-lime-400 font-bold text-lg">{ex.reps}</Text>
+                <Text className="text-lime-400 font-bold text-lg">
+                  {ex.reps}
+                </Text>
               </View>
               <Pressable
                 onPress={() => substituir(ex.id)}
@@ -121,7 +174,11 @@ export default function PlanoTreino() {
                   <ActivityIndicator size="small" color="#a3e635" />
                 ) : (
                   <>
-                    <Ionicons name="swap-horizontal" size={16} color="#d1d5db" />
+                    <Ionicons
+                      name="swap-horizontal"
+                      size={16}
+                      color="#d1d5db"
+                    />
                     <Text className="text-gray-200 font-medium text-sm ml-2">
                       Substituir exercício
                     </Text>

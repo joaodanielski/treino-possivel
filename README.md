@@ -1,69 +1,109 @@
 # Treino Possível
 
-Aplicativo móvel desenvolvido para pessoas que treinam por conta própria com tempo e equipamentos limitados. O sistema utiliza Inteligência Artificial Generativa para adaptar planos de treinamento à realidade do usuário, ajustando rotinas automaticamente frente a falhas de frequência ou restrições de maquinário.
+Aplicativo mobile desenvolvido em React Native com Expo para geração, personalização e acompanhamento de treinos adaptados ao objetivo, ao tempo disponível e aos equipamentos que o usuário possui no momento.
 
-Trabalho acadêmico desenvolvido por João Victor Danielski e Lucas Felipetto para o curso de Engenharia de Software da Universidade Tecnológica Federal do Paraná.
+## Funcionalidades Principais
 
-## Protótipo Navegável
+- **Autenticação e Proteção de Rotas:** Cadastro, login e encerramento de sessão via **Supabase Auth**, com sessão persistente (`AsyncStorage`) e redirecionamento automático entre rotas públicas (`/login`) e áreas privadas (`/(tabs)`).
+- **Perfil Personalizado na Nuvem e Offline:** Configuração de nome, objetivo (`Hipertrofia`, `Emagrecimento`, `Manutenção`), dias por semana, minutos disponíveis por sessão e equipamentos disponíveis, sincronizados na tabela `profiles` com cache local.
+- **Geração e Substituição de Treinos com IA + Fallback:** Integração com a API do **Google Gemini** (`lib/ia-treino.ts`) para montar sessões adaptadas ao contexto do usuário e sugerir substituições pontuais de exercícios. Caso a chave esteja ausente/inválida, ocorra falha de rede ou tempo limite seja atingido, o aplicativo ativa automaticamente o gerador local (`lib/mock-plano.ts`) sem interromper o uso.
+- **Execução e Histórico de Treinos (CRUD):** Registro de séries, cargas, repetições, duração e status (`Concluído` ou `Parcial`), persistidos na tabela `workouts` do PostgreSQL com isolamento por usuário via **Row Level Security (RLS)**, leitura detalhada e exclusão de registros.
+- **Recurso Nativo (Notificações Locais):** Agendamento de lembrete diário de treino via `expo-notifications`, com tratamento explícito caso o usuário negue a permissão do sistema.
 
-O fluxo principal das interfaces foi validado e gerado visualmente por IA (v0). O protótipo pode ser visualizado em:
+## Tecnologias Utilizadas
 
-- [Protótipo navegável](https://telas-treino-possivel.vercel.app)
+- **React Native** + **Expo SDK 58** (Expo Router)
+- **TypeScript**
+- **NativeWind v4** (Tailwind CSS para React Native)
+- **Supabase** (Authentication, PostgreSQL e Row Level Security)
+- **AsyncStorage** (Persistência de sessão e cache local offline)
+- **Google Gemini API** (`gemini-2.5-flash`)
+- **Expo Notifications** (`expo-notifications`)
 
-O código-fonte web dos protótipos (Next.js, usado apenas como referência visual) está compactado em [`docs/prototipo/`](./docs/prototipo). Ele **não** faz parte do aplicativo.
+## Decisões de Arquitetura (Revisadas)
 
-## Documentação do Projeto
+1. **Migração de Firebase (NoSQL) para Supabase (PostgreSQL Relacional + RLS):**
+   - _Alternativas consideradas:_ Firebase Firestore + Firebase Auth vs. Supabase PostgreSQL + Supabase Auth.
+   - _Decisão e consequência:_ Optou-se pelo **Supabase** pela modelagem relacional explícita (`profiles` 1:N `workouts` com integridade referencial para `auth.users`) e políticas nativas de **Row Level Security (`auth.uid()`)** no banco, exigindo a criação do script DDL (`supabase/schema_rls.sql`) e adaptação da camada `lib/storage.ts`.
+2. **Camada Híbrida de Persistência (`Supabase` + `AsyncStorage`):**
+   - _Alternativas consideradas:_ Apenas chamadas remotas diretas vs. sincronização remota com cache local indexado por usuário.
+   - _Decisão e consequência:_ Manteve-se a interface de `lib/storage.ts` com gravação remota no Supabase e fallback local no `AsyncStorage`, garantindo resiliência offline sem quebrar as telas construídas na etapa anterior.
+3. **IA Generativa com Resiliência e Fallback Local (`lib/ia-treino.ts`):**
+   - _Alternativas consideradas:_ Exibir tela de erro bloqueante quando a LLM falhar vs. fallback automático para o motor determinístico (`lib/mock-plano.ts`).
+   - _Decisão e consequência:_ Implementou-se requisição com `AbortController` (timeout de 20s) e validação estrita de JSON; qualquer falha de rede, cota ou formato aciona transparentemente o plano local, mantendo o usuário apto a treinar.
 
-A documentação técnica e de produto está no diretório `/docs`:
+## Estrutura do Projeto
 
-- [Product Requirements Document (PRD)](./docs/PRD.md)
-- [Decisões de Arquitetura (ADRs)](./docs/ADRs.md)
-- [Diário de Bordo - IA](./docs/DIARIO_IA.md)
+```text
+├── app/
+│   ├── _layout.tsx            # Controle de sessão e proteção de rotas
+│   ├── login.tsx              # Tela de login e cadastro
+│   ├── (tabs)/
+│   │   ├── index.tsx          # Início / resumo e atalho para novo treino
+│   │   ├── historico.tsx      # Histórico de treinos realizados
+│   │   └── perfil.tsx         # Edição de perfil, lembrete nativo e logout
+│   ├── historico/
+│   │   └── [id].tsx           # Detalhes e exclusão de um treino realizado
+│   └── treino/
+│       ├── geracao-ia.tsx     # Configuração rápida do treino do dia
+│       ├── plano.tsx          # Revisão do treino gerado por IA/fallback e troca de exercícios
+│       └── execucao.tsx       # Execução em tempo real e salvamento no histórico
+├── lib/
+│   ├── supabase.ts            # Cliente Supabase com adaptador AsyncStorage
+│   ├── storage.ts             # Camada de dados (Supabase + fallback/cache AsyncStorage)
+│   ├── ia-treino.ts           # Integração Gemini API com timeout e fallback local
+│   ├── mock-plano.ts          # Motor local de geração e substituição de exercícios
+│   ├── notificacoes.ts        # Recurso nativo de notificações locais e permissões
+│   └── types.ts               # Tipagens e constantes do domínio
+└── supabase/
+    └── schema_rls.sql         # DDL das tabelas, trigger e políticas RLS
+```
 
-## Stack
+## Como Executar o Projeto
 
-- **Front-end:** React Native + Expo (Expo Router), estilização com NativeWind v4 (Tailwind CSS v3)
-- **Persistência local:** AsyncStorage
-- **Previsto para a entrega final:** Firebase (Firestore e Authentication) e LLM (Google Gemini)
+### 1. Clonar e instalar dependências
 
-## Estado da Entrega 2
+```bash
+git clone <URL_DO_REPOSITORIO>
+cd treino-possivel
+npm install
+```
 
-Implementado: 5 telas com navegação e passagem de parâmetros, persistência local (perfil e histórico) com criação, leitura, atualização e exclusão, e estados de carregamento, vazio e erro no histórico.
+### 2. Configurar o banco de dados no Supabase
 
-Simulado nesta entrega (será substituído na entrega 3): a geração do plano e a substituição de exercícios pela IA (`lib/mock-plano.ts`). Autenticação, persistência remota e notificações também ficam para a entrega 3.
+1. Crie um projeto no [Supabase](https://supabase.com/).
+2. Abra o **SQL Editor** e execute o script completo disponível em `supabase/schema_rls.sql`.
+3. Em **Authentication -> Providers -> Email**, configure conforme o ambiente de testes (para testes imediatos sem confirmação de e-mail, desative _Confirm email_).
 
-### Telas e fluxo
+### 3. Configurar variáveis de ambiente
 
-| Tela | Rota | Observação |
-| --- | --- | --- |
-| Início | `/(tabs)` | Resumo da semana e atalho para gerar treino |
-| Histórico | `/(tabs)/historico` | Lista com carregamento, vazio e erro; abre o detalhe |
-| Perfil | `/(tabs)/perfil` | Nome, objetivo, dias, tempo e equipamentos |
-| Geração | `/treino/geracao-ia` | Modal; envia tempo, equipamentos e objetivo ao plano |
-| Plano | `/treino/plano` | Recebe os dados por parâmetro; permite substituir exercícios |
-| Execução | `/treino/execucao` | Recebe o plano por parâmetro; cronômetro e séries com carga e repetições |
-| Detalhe | `/treino/[id]` | Parâmetro dinâmico; permite excluir o treino |
+Copie `.env.example` para `.env` na raiz do projeto e preencha suas credenciais:
 
-## Como executar o projeto (clone limpo)
+```bash
+cp .env.example .env
+```
 
-Pré-requisitos: Node.js 20 ou superior, npm, e o aplicativo **Expo Go** no celular (ele e o computador devem estar na mesma rede Wi-Fi).
+```env
+EXPO_PUBLIC_SUPABASE_URL=[https://seu-projeto.supabase.co](https://seu-projeto.supabase.co)
+EXPO_PUBLIC_SUPABASE_ANON_KEY=sua-chave-publica-supabase
+EXPO_PUBLIC_GEMINI_API_KEY=sua-chave-gemini-aq
+```
 
-1. Clone este repositório.
-2. **Atenção (Windows):** o caminho da pasta não deve conter espaços ou caracteres especiais (acentos, cedilhas); isso causa conflitos conhecidos no Metro Bundler.
-3. Na raiz do projeto, instale as dependências:
-   ```bash
-   npm install
-   ```
-4. Inicie o servidor de desenvolvimento:
-   ```bash
-   npx expo start
-   ```
-5. Escaneie o QR code com o Expo Go (Android) ou com a câmera (iOS).
+### 4. Iniciar o servidor Expo
 
-Se o celular não encontrar o servidor, use `npx expo start --tunnel`. Se algo ficar em cache, use `npx expo start -c`.
+```bash
+npx expo start --clear
+```
 
-Verificações opcionais: `npx tsc --noEmit` e `npm run lint`.
+- Escaneie o QR Code no dispositivo físico com o aplicativo **Expo Go** (ou pressione `a` para Android / `w` para Web).
 
-## Variáveis de ambiente
+## Tutorial de Uso do Aplicativo
 
-Nenhuma é necessária nesta entrega. Chaves de API (Gemini e Firebase) serão lidas de variáveis de ambiente na entrega 3 e **nunca** serão versionadas.
+1. **Cadastro e Login:** Ao abrir o aplicativo, informe e-mail e senha para criar uma conta ou acessar uma conta existente. Sem autenticação, nenhuma tela interna é acessível.
+2. **Configuração do Perfil:** Na aba **Perfil**, preencha seu nome, objetivo (`Hipertrofia`, `Emagrecimento` ou `Manutenção`), dias disponíveis na semana, tempo diário e equipamentos disponíveis. Toque em **Salvar perfil** para sincronizar na nuvem.
+3. **Lembrete Diário (Notificações):** Ainda na aba **Perfil**, toque em **Ativar** no cartão _Lembrete nativo de treino_ para autorizar e agendar o alerta diário às 18:00 (caso a permissão seja negada, o app exibe um aviso orientativo sem interromper o uso).
+4. **Geração de Treino com IA:** Na aba **Início**, toque em **Gerar treino agora**, ajuste o tempo e os equipamentos disponíveis no dia e toque em **Gerar treino**.
+5. **Revisão e Substituição de Exercícios:** Na tela **Plano de treino**, confira os exercícios sugeridos pela IA (ou pelo modo fallback local). Caso queira trocar algum exercício, toque em **Substituir exercício**.
+6. **Execução e Registro:** Toque em **Iniciar treino**, acompanhe o cronômetro, registre cargas/repetições e marque cada série concluída. Ao finalizar, o treino é salvo automaticamente no banco de dados.
+7. **Histórico e Exclusão:** Na aba **Histórico**, visualize todos os treinos concluídos, toque em um registro para abrir os detalhes das séries realizadas ou exclua um treino se desejar.
+8. **Encerrar Sessão:** Na aba **Perfil**, toque em **Sair da conta** para encerrar a sessão e retornar à tela de login.
