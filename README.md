@@ -84,7 +84,7 @@ cp .env.example .env
 ```
 
 ```env
-EXPO_PUBLIC_SUPABASE_URL=[https://seu-projeto.supabase.co](https://seu-projeto.supabase.co)
+EXPO_PUBLIC_SUPABASE_URL=https://seu-projeto.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=sua-chave-publica-supabase
 EXPO_PUBLIC_GEMINI_API_KEY=sua-chave-gemini-aq
 ```
