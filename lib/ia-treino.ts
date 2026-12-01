@@ -13,17 +13,20 @@ type ParametrosGeracao = {
   objetivo: Objetivo;
 };
 
-const GEMINI_MODEL = "gemini-2.5-flash";
+const GEMINI_MODELS = ["gemini-3.8-flash"];
 const TIMEOUT_MS = 60000;
 
 function obterApiKeyGeminiValida(): string {
   const chave = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim() || "";
-  return chave.startsWith("AQ") ? chave : "";
+  if (!chave || chave.startsWith("sua-chave")) {
+    return "";
+  }
+  return chave;
 }
 
-function montarRequisicaoGemini(apiKey: string, prompt: string) {
+function montarRequisicaoGemini(apiKey: string, model: string, prompt: string) {
   return {
-    url: `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     init: {
       method: "POST",
       headers: {
@@ -31,10 +34,13 @@ function montarRequisicaoGemini(apiKey: string, prompt: string) {
         "x-goog-api-key": apiKey,
       },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0.6,
           responseMimeType: "application/json",
+          thinkingConfig: {
+            thinkingBudget: 0,
+          },
         },
       }),
     },
@@ -53,6 +59,40 @@ async function fetchComTimeout(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function chamarGeminiComFallbackModelo(
+  apiKey: string,
+  prompt: string,
+): Promise<string> {
+  let ultimoErro: unknown = new Error("Falha ao consultar modelos Gemini");
+
+  for (const model of GEMINI_MODELS) {
+    try {
+      const req = montarRequisicaoGemini(apiKey, model, prompt);
+      const resposta = await fetchComTimeout(req.url, req.init);
+
+      if (!resposta.ok) {
+        const detalhe = await resposta.text();
+        console.warn(`[Gemini Erro ${model}]`, resposta.status, detalhe);
+        throw new Error(`HTTP ${resposta.status}`);
+      }
+
+      const jsonResposta = await resposta.json();
+      const textoGerado: string | undefined =
+        jsonResposta?.candidates?.[0]?.content?.parts?.[0]?.text;
+
+      if (!textoGerado) {
+        throw new Error("Resposta vazia da IA");
+      }
+
+      return textoGerado;
+    } catch (err) {
+      ultimoErro = err;
+    }
+  }
+
+  throw ultimoErro;
 }
 
 function extrairJsonTexto(textoBruto: string): string {
@@ -123,8 +163,7 @@ export async function gerarPlanoComIA(
     return {
       plano: planoFallback,
       fonte: "fallback",
-      motivoFallback:
-        "Chave de IA ausente ou fora do padrão AQ; usando plano local.",
+      motivoFallback: "Chave de IA não configurada; usando plano local.",
     };
   }
 
@@ -139,20 +178,7 @@ export async function gerarPlanoComIA(
   ].join("\n");
 
   try {
-    const req = montarRequisicaoGemini(apiKey, prompt);
-    const resposta = await fetchComTimeout(req.url, req.init);
-
-    if (!resposta.ok) {
-      throw new Error(`HTTP ${resposta.status}`);
-    }
-
-    const jsonResposta = await resposta.json();
-    const textoGerado: string | undefined =
-      jsonResposta?.candidates?.[0]?.content?.parts?.[0]?.text;
-
-    if (!textoGerado) {
-      throw new Error("Resposta vazia da IA");
-    }
+    const textoGerado = await chamarGeminiComFallbackModelo(apiKey, prompt);
 
     const parsed = JSON.parse(extrairJsonTexto(textoGerado)) as Record<
       string,
@@ -183,13 +209,14 @@ export async function gerarPlanoComIA(
       fonte: "ia",
     };
   } catch (err: any) {
+    console.warn("[Gemini Catch]", err?.message);
     return {
       plano: planoFallback,
       fonte: "fallback",
       motivoFallback:
         err?.name === "AbortError"
           ? "Tempo limite da IA excedido; usando plano local."
-          : "Indisponibilidade temporária da IA; usando plano local.",
+          : `Indisponibilidade temporária da IA (${err?.message || "erro"}); usando plano local.`,
     };
   }
 }
@@ -224,20 +251,7 @@ export async function substituirExercicioComIA(params: {
   ].join("\n");
 
   try {
-    const req = montarRequisicaoGemini(apiKey, prompt);
-    const resposta = await fetchComTimeout(req.url, req.init);
-
-    if (!resposta.ok) {
-      throw new Error(`HTTP ${resposta.status}`);
-    }
-
-    const jsonResposta = await resposta.json();
-    const textoGerado: string | undefined =
-      jsonResposta?.candidates?.[0]?.content?.parts?.[0]?.text;
-
-    if (!textoGerado) {
-      throw new Error("Resposta vazia da IA");
-    }
+    const textoGerado = await chamarGeminiComFallbackModelo(apiKey, prompt);
 
     const parsed = JSON.parse(extrairJsonTexto(textoGerado)) as Record<
       string,
@@ -268,7 +282,8 @@ export async function substituirExercicioComIA(params: {
       },
       fonte: "ia",
     };
-  } catch {
+  } catch (err: any) {
+    console.warn("[Gemini Substituir Catch]", err?.message);
     return { exercicio: alternativaLocal, fonte: "fallback" };
   }
 }
