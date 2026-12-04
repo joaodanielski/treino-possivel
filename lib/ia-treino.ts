@@ -13,7 +13,7 @@ type ParametrosGeracao = {
   objetivo: Objetivo;
 };
 
-const GEMINI_MODELS = ["gemini-3.8-flash"];
+const GEMINI_MODELS = ["gemini-3.1-flash-lite"];
 const TIMEOUT_MS = 60000;
 
 function obterApiKeyGeminiValida(): string {
